@@ -455,3 +455,10 @@ td {
     0% { left: -100%; }
     100% { left: 100%; }
 }
+
+/* Clinched playoff berth lock */
+.clinch-lock {
+    margin-left: 6px;
+    font-size: 0.85em;
+    cursor: help;
+}
