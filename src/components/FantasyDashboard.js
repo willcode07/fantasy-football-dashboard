@@ -2,6 +2,12 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import './FantasyDashboard.css';
+import {
+    applyAutoSubs,
+    fetchAutoSubsByWeek,
+    fetchPlayerNames,
+    weekNeedsPlayedCheck
+} from '../utils/autoSubs';
 
 // Stable league IDs mapping for each season and league type
 const LEAGUE_IDS = {
@@ -28,6 +34,31 @@ const LEAGUE_IDS = {
         '2018': '1183127627483684864'
     }
 };
+
+// v3 ignores totals cached before applied auto-subs were added to the team score.
+function cacheKey(leagueType, season) {
+    return `fantasy_v3_${leagueType}_${season}`;
+}
+
+async function attachAutoSubNames(seasonData) {
+    const playerIds = new Set();
+    seasonData.forEach((entry) => {
+        (entry.appliedSubs || []).forEach((sub) => {
+            playerIds.add(sub.starterId);
+            playerIds.add(sub.subId);
+        });
+    });
+    if (playerIds.size === 0) {
+        return;
+    }
+    const names = await fetchPlayerNames(playerIds);
+    seasonData.forEach((entry) => {
+        (entry.appliedSubs || []).forEach((sub) => {
+            sub.starterName = names[sub.starterId] || sub.starterId;
+            sub.subName = names[sub.subId] || sub.subId;
+        });
+    });
+}
 
 function FantasyDashboard() {
     const [selectedSeason, setSelectedSeason] = useState(() => {
@@ -146,8 +177,8 @@ function FantasyDashboard() {
 
     // Load cached data immediately
     useEffect(() => {
-        const cacheVersion = "v2.2"; // Increment when MNPS calculation logic changes
-        const cachedData = localStorage.getItem(`fantasy_${leagueType}_${selectedSeason}`);
+        const cacheVersion = "v3"; // Increment when MNPS calculation logic changes
+        const cachedData = localStorage.getItem(cacheKey(leagueType, selectedSeason));
         if (cachedData) {
             const parsed = JSON.parse(cachedData);
             const cachedSeasonData = parsed.seasonData || [];
@@ -155,7 +186,7 @@ function FantasyDashboard() {
             // Check cache version - if outdated, force refresh
             if (parsed.version !== cacheVersion) {
                 console.log('Cache version outdated, forcing refresh for MNPS calculation fix');
-                localStorage.removeItem(`fantasy_${leagueType}_${selectedSeason}`);
+                localStorage.removeItem(cacheKey(leagueType, selectedSeason));
                 setLoading(true);
                 return;
             }
@@ -177,9 +208,9 @@ function FantasyDashboard() {
         setLeagueId(LEAGUE_IDS[leagueType][selectedSeason]);
     }, [selectedSeason, leagueType]);
 
-    // Auto-switch to 2026 when Dynasty is selected and current season is not 2026
+    // Dynasty seasons with their own league are 2025 and 2026. Older years share no separate dynasty league.
     useEffect(() => {
-        if (leagueType === 'dynasty' && selectedSeason !== '2026') {
+        if (leagueType === 'dynasty' && selectedSeason !== '2026' && selectedSeason !== '2025') {
             setSelectedSeason('2026');
             localStorage.setItem('selectedSeason', '2026');
         }
@@ -234,16 +265,55 @@ function FantasyDashboard() {
                         )
                     );
 
+                    let subsByWeek = {};
+                    try {
+                        subsByWeek = await fetchAutoSubsByWeek(leagueId, batchWeeks);
+                    } catch (subsError) {
+                        console.warn('Failed to load auto-sub pairings', subsError);
+                    }
+
+                    const statsByWeek = {};
+                    for (let responseIndex = 0; responseIndex < responses.length; responseIndex += 1) {
+                        const week = batchWeeks[responseIndex];
+                        const matchups = responses[responseIndex].data;
+                        if (!weekNeedsPlayedCheck(matchups, subsByWeek[week])) {
+                            continue;
+                        }
+                        try {
+                            const statsResponse = await axios.get(
+                                `https://api.sleeper.app/v1/stats/nfl/regular/${selectedSeason}/${week}`,
+                                { timeout: 8000 }
+                            );
+                            statsByWeek[week] = statsResponse.data || {};
+                        } catch (statsError) {
+                            console.warn(`Failed to load week ${week} stats for auto-subs`, statsError);
+                            statsByWeek[week] = null;
+                        }
+                    }
+
                     responses.forEach((response, index) => {
                         const week = batchWeeks[index];
                         const matchups = response.data;
 
                         // Only process weeks that have actual matchup data
                         if (matchups && matchups.length > 0) {
-                            const teamScores = matchups.map(matchup => ({
-                                roster_id: matchup.roster_id,
-                                points: matchup.points || 0
-                            }));
+                            const teamScores = matchups.map(matchup => {
+                                const rosterSubs = subsByWeek[week]?.[String(matchup.roster_id)];
+                                const stats = statsByWeek[week];
+                                if (!rosterSubs || !stats) {
+                                    return {
+                                        roster_id: matchup.roster_id,
+                                        points: matchup.points || 0,
+                                        appliedSubs: []
+                                    };
+                                }
+                                const adjusted = applyAutoSubs(matchup, rosterSubs, stats);
+                                return {
+                                    roster_id: matchup.roster_id,
+                                    points: adjusted.points,
+                                    appliedSubs: adjusted.appliedSubs
+                                };
+                            });
 
                             // Only calculate top teams and MNPS if we have valid scores
                             if (teamScores.length > 0) {
@@ -257,11 +327,15 @@ function FantasyDashboard() {
                                     ? sortedScores.slice(0, topCount).map(team => team.roster_id)
                                     : [];
 
-                                const weekData = teamScores.map(({ roster_id, points }) => {
+                                const weekData = teamScores.map(({ roster_id, points, appliedSubs }) => {
                                     const isTop = hasScoringStarted && points > 0 && topIds.includes(roster_id);
                                     // If points = 0, null, or undefined, MNPS should be 0 regardless of top status
                                     const mnps = (!points || points === 0) ? 0 : (isTop ? 5 + (points * multiplier) : (points * multiplier));
-                                    return { week, roster_id: roster_id.toString(), points, mnps, isTop };
+                                    const entry = { week, roster_id: roster_id.toString(), points, mnps, isTop };
+                                    if (appliedSubs && appliedSubs.length > 0) {
+                                        entry.appliedSubs = appliedSubs;
+                                    }
+                                    return entry;
                                 });
 
                                 // Add week data, avoiding duplicates
@@ -287,9 +361,14 @@ function FantasyDashboard() {
                     await new Promise(resolve => setTimeout(resolve, 10));
                 }
 
-                // Cache the final data
-                localStorage.setItem(`fantasy_${leagueType}_${selectedSeason}`, JSON.stringify({
-                    version: "v2.2", // Cache version for MNPS calculation logic
+                await attachAutoSubNames(processedData);
+                if (isMounted) {
+                    setSeasonData([...processedData]);
+                }
+
+                // Cache the final data. v3 drops totals that were saved before auto-subs were included.
+                localStorage.setItem(cacheKey(leagueType, selectedSeason), JSON.stringify({
+                    version: "v3", // Cache version for MNPS calculation logic
                     teamNames: names,
                     seasonData: processedData,
                     timestamp: Date.now()
@@ -320,7 +399,7 @@ function FantasyDashboard() {
             setIsRefreshing(true);
             
             // Clear cache to force fresh data fetch
-            localStorage.removeItem(`fantasy_${leagueType}_${selectedSeason}`);
+            localStorage.removeItem(cacheKey(leagueType, selectedSeason));
             
             // Update current week if new week detected
             if (newWeek && newWeek > currentWeekNumber) {
@@ -608,7 +687,8 @@ function FantasyDashboard() {
             teamStats[rosterId].weeklyData[entry.week] = {
                 points: entry.points,
                 mnps: entry.mnps,
-                isTop: entry.isTop
+                isTop: entry.isTop,
+                appliedSubs: entry.appliedSubs || []
             };
             
             teamStats[rosterId].totalPoints += entry.points;
@@ -754,13 +834,7 @@ function FantasyDashboard() {
                             disabled={loading && loadingProgress < 100}
                         >
                             <option value="2026">2026 Season (0.0653)</option>
-                            <option 
-                                value="2025" 
-                                disabled={leagueType === 'dynasty'}
-                                style={leagueType === 'dynasty' ? { color: '#888888' } : {}}
-                            >
-                                2025 Season (0.0653) {leagueType === 'dynasty' ? '(Not Available)' : ''}
-                            </option>
+                            <option value="2025">2025 Season (0.0653)</option>
                             <option 
                                 value="2024" 
                                 disabled={leagueType === 'dynasty'}
@@ -1057,6 +1131,15 @@ function FantasyDashboard() {
                                                                     <div className="points">
                                                                         {weekData.points.toFixed(2)}
                                                                     </div>
+                                                                    {weekData.appliedSubs?.map((sub) => (
+                                                                        <div
+                                                                            className="auto-sub"
+                                                                            key={`${sub.starterId}-${sub.subId}`}
+                                                                            title={`Subbed in for ${sub.starterName || sub.starterId}`}
+                                                                        >
+                                                                            {`${sub.subName || sub.subId} ${Number(sub.points).toFixed(2)}`}
+                                                                        </div>
+                                                                    ))}
                                                                     <div className="mnps">
                                                                         {weekData.mnps.toFixed(2)}
                                                                     </div>
