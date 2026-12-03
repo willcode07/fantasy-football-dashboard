@@ -6,6 +6,7 @@ import './FantasyDashboard.css';
 // Stable league IDs mapping for each season and league type
 const LEAGUE_IDS = {
     redraft: {
+        '2026': '1377319553851228160',
         '2025': '1243379119207497728',
         '2024': '1094759154738130944',
         '2023': '974055073460396032',
@@ -16,6 +17,7 @@ const LEAGUE_IDS = {
         '2018': '329722904092631040'
     },
     dynasty: {
+        '2026': '1317708035182858240',
         '2025': '1183127627483684864',
         '2024': '1183127627483684864',
         '2023': '1183127627483684864',
@@ -29,7 +31,7 @@ const LEAGUE_IDS = {
 
 function FantasyDashboard() {
     const [selectedSeason, setSelectedSeason] = useState(() => {
-        return localStorage.getItem('selectedSeason') || '2025';
+        return localStorage.getItem('selectedSeason') || '2026';
     });
 
     const [leagueType, setLeagueType] = useState(() => {
@@ -144,10 +146,19 @@ function FantasyDashboard() {
 
     // Load cached data immediately
     useEffect(() => {
+        const cacheVersion = "v2.2"; // Increment when MNPS calculation logic changes
         const cachedData = localStorage.getItem(`fantasy_${leagueType}_${selectedSeason}`);
         if (cachedData) {
             const parsed = JSON.parse(cachedData);
             const cachedSeasonData = parsed.seasonData || [];
+            
+            // Check cache version - if outdated, force refresh
+            if (parsed.version !== cacheVersion) {
+                console.log('Cache version outdated, forcing refresh for MNPS calculation fix');
+                localStorage.removeItem(`fantasy_${leagueType}_${selectedSeason}`);
+                setLoading(true);
+                return;
+            }
             
             // Check if we need to refresh data for the current week
             const hasCurrentWeekData = cachedSeasonData.some(entry => entry.week === currentWeekNumber);
@@ -166,11 +177,11 @@ function FantasyDashboard() {
         setLeagueId(LEAGUE_IDS[leagueType][selectedSeason]);
     }, [selectedSeason, leagueType]);
 
-    // Auto-switch to 2025 when Dynasty is selected and current season is not 2025
+    // Auto-switch to 2026 when Dynasty is selected and current season is not 2026
     useEffect(() => {
-        if (leagueType === 'dynasty' && selectedSeason !== '2025') {
-            setSelectedSeason('2025');
-            localStorage.setItem('selectedSeason', '2025');
+        if (leagueType === 'dynasty' && selectedSeason !== '2026') {
+            setSelectedSeason('2026');
+            localStorage.setItem('selectedSeason', '2026');
         }
     }, [leagueType, selectedSeason]);
 
@@ -236,14 +247,20 @@ function FantasyDashboard() {
 
                             // Only calculate top teams and MNPS if we have valid scores
                             if (teamScores.length > 0) {
+                                // Don't award top finishes until at least one point has been scored
+                                // (Sleeper creates 0-point matchup stubs before games begin)
+                                const hasScoringStarted = teamScores.some(team => team.points > 0);
                                 const sortedScores = [...teamScores].sort((a, b) => b.points - a.points);
                                 // Dynasty: top 5, Redraft: top 6
                                 const topCount = leagueType === 'dynasty' ? 5 : 6;
-                                const topIds = sortedScores.slice(0, topCount).map(team => team.roster_id);
+                                const topIds = hasScoringStarted
+                                    ? sortedScores.slice(0, topCount).map(team => team.roster_id)
+                                    : [];
 
                                 const weekData = teamScores.map(({ roster_id, points }) => {
-                                    const isTop = topIds.includes(roster_id);
-                                    const mnps = isTop ? 5 + (points * multiplier) : (points * multiplier);
+                                    const isTop = hasScoringStarted && points > 0 && topIds.includes(roster_id);
+                                    // If points = 0, null, or undefined, MNPS should be 0 regardless of top status
+                                    const mnps = (!points || points === 0) ? 0 : (isTop ? 5 + (points * multiplier) : (points * multiplier));
                                     return { week, roster_id: roster_id.toString(), points, mnps, isTop };
                                 });
 
@@ -272,6 +289,7 @@ function FantasyDashboard() {
 
                 // Cache the final data
                 localStorage.setItem(`fantasy_${leagueType}_${selectedSeason}`, JSON.stringify({
+                    version: "v2.2", // Cache version for MNPS calculation logic
                     teamNames: names,
                     seasonData: processedData,
                     timestamp: Date.now()
@@ -403,10 +421,8 @@ function FantasyDashboard() {
         
         // For projected season during weeks 15-17, show Playoff Championship with scoring from scratch
         if (isInPlayoffChampionship) {
-            // Include ALL teams, not just top teams, for championship
-            const allRosterIds = [...new Set(seasonData.map(entry => entry.roster_id.toString()))];
-            
-            allRosterIds.forEach(rosterId => {
+            // Include ONLY the top 5 MNPS teams from regular season for championship
+            topRosterIds.forEach(rosterId => {
                 championshipStats[rosterId] = {
                     teamName: teamNames[rosterId] || `Team ${rosterId}`,
                     weeks: {},
@@ -426,7 +442,7 @@ function FantasyDashboard() {
                     championshipStats[rosterId].weeks[entry.week] = {
                         points: entry.points,
                         mnps: entry.mnps,
-                        isTop6: entry.isTop6,
+                        isTop: entry.isTop,
                         isHighest: false // Initialize
                     };
                     championshipStats[rosterId].totalPoints += entry.points;
@@ -457,7 +473,6 @@ function FantasyDashboard() {
             });
             
             return Object.entries(championshipStats)
-                .filter(([, data]) => data.totalMNPS > 0) // Only show teams with playoff data
                 .sort(([, a], [, b]) => b.totalMNPS - a.totalMNPS);
         }
         
@@ -485,7 +500,7 @@ function FantasyDashboard() {
                     championshipStats[rosterId].weeks[entry.week] = {
                         points: entry.points,
                         mnps: entry.mnps,
-                        isTop6: entry.isTop6
+                        isTop: entry.isTop
                     };
                     championshipStats[rosterId].totalPoints += entry.points;
                 });
@@ -604,7 +619,7 @@ function FantasyDashboard() {
             }
         });
 
-        // Ensure teams appear even if there is no weekly data yet (e.g., early 2025)
+        // Ensure teams appear even if there is no weekly data yet (e.g., pre-draft)
         Object.keys(teamNames || {}).forEach((rid) => {
             const rosterId = rid.toString();
             if (!teamStats[rosterId]) {
@@ -731,11 +746,21 @@ function FantasyDashboard() {
                         Select Season:
                         <select 
                             value={selectedSeason} 
-                            onChange={(e) => setSelectedSeason(e.target.value)}
+                            onChange={(e) => {
+                                setSelectedSeason(e.target.value);
+                                localStorage.setItem('selectedSeason', e.target.value);
+                            }}
                             className="season-select"
                             disabled={loading && loadingProgress < 100}
                         >
-                            <option value="2025">2025 Season (0.0653)</option>
+                            <option value="2026">2026 Season (0.0653)</option>
+                            <option 
+                                value="2025" 
+                                disabled={leagueType === 'dynasty'}
+                                style={leagueType === 'dynasty' ? { color: '#888888' } : {}}
+                            >
+                                2025 Season (0.0653) {leagueType === 'dynasty' ? '(Not Available)' : ''}
+                            </option>
                             <option 
                                 value="2024" 
                                 disabled={leagueType === 'dynasty'}
