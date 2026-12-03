@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import './FantasyDashboard.css';
+import { buildTeamTotals, computeClinchStatus, getQualifierCount, getWeeksRemaining } from '../utils/clinch';
 
 // Stable league IDs mapping for each season and league type
 const LEAGUE_IDS = {
@@ -566,6 +567,19 @@ function FantasyDashboard() {
     const championshipData = seasonData.length > 0 ? getChampionshipData(topTeams) : [];
     const champion = championshipData.length > 0 ? championshipData[0] : null;
 
+    // Playoff clinch status (lock badge). Only meaningful while regular-season weeks remain.
+    // The in-progress week is treated as not final, so a clinch is never shown early.
+    const clinchStatuses = (() => {
+        if (!isProjectedSeason || currentWeekNumber >= 15 || seasonData.length === 0) return {};
+        const completedWeeks = Math.max(0, currentWeekNumber - 1);
+        const totals = buildTeamTotals(seasonData, completedWeeks, Object.keys(teamNames || {}));
+        return computeClinchStatus(totals, {
+            weeksRemaining: getWeeksRemaining(completedWeeks),
+            qualifiers: getQualifierCount(leagueType),
+            multiplier: getMNPSMultiplier(selectedSeason)
+        });
+    })();
+
     // Organize team data with sorting capability
     const organizeTeamData = () => {
         const teamStats = {};
@@ -865,6 +879,9 @@ function FantasyDashboard() {
                                             <tr key={rosterId} className={(!isProjectedSeason || (isProjectedSeason && currentWeekNumber >= 17)) && rosterId === champion?.[0] ? 'champion-row' : ''}>
                                                 <td className="team-name">
                                                     {data.teamName}
+                                                    {clinchStatuses[rosterId]?.status === 'clinched' && (
+                                                        <span className="clinch-lock" title="Clinched playoff berth" aria-label="Clinched playoff berth" role="img">🔒</span>
+                                                    )}
                                                     {(!isProjectedSeason || (isProjectedSeason && currentWeekNumber >= 17)) && rosterId === champion?.[0] && 
                                                         <span className="champion-badge">🏆 Champion</span>
                                                     }
