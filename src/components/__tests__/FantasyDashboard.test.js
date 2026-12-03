@@ -209,6 +209,7 @@ describe('FantasyDashboard', () => {
         if (key === 'leagueType') return 'redraft';
         if (key === 'fantasy_v3_redraft_2024') {
           return JSON.stringify({
+            version: 'v3',
             teamNames: { '1': 'Team 1' },
             seasonData: [{ week: 1, roster_id: '1', points: 100, mnps: 10, isTop: true }],
             timestamp: Date.now()
