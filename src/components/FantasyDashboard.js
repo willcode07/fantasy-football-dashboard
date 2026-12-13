@@ -1148,15 +1148,6 @@ function FantasyDashboard() {
                                                                     <div className="points">
                                                                         {weekData.points.toFixed(2)}
                                                                     </div>
-                                                                    {weekData.appliedSubs?.map((sub) => (
-                                                                        <div
-                                                                            className="auto-sub"
-                                                                            key={`${sub.starterId}-${sub.subId}`}
-                                                                            title={`Subbed in for ${sub.starterName || sub.starterId}`}
-                                                                        >
-                                                                            {`${sub.subName || sub.subId} ${Number(sub.points).toFixed(2)}`}
-                                                                        </div>
-                                                                    ))}
                                                                     <div className="mnps">
                                                                         {weekData.mnps.toFixed(2)}
                                                                     </div>

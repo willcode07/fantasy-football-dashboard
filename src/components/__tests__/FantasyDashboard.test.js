@@ -293,7 +293,7 @@ describe('FantasyDashboard', () => {
   });
 
   describe('Applied auto-subs', () => {
-    it('shows Kupp Half Full Week 10 as 113.86 with Ekeler’s points on the sub row', async () => {
+    it('shows Kupp Half Full Week 10 as 113.86 with auto-sub points included and no sub name label', async () => {
       mockedAxios.get.mockImplementation((url) => {
         if (url.includes('/rosters')) {
           return Promise.resolve({ data: [{ roster_id: 6, owner_id: 'user6' }] });
@@ -350,7 +350,9 @@ describe('FantasyDashboard', () => {
 
       await waitFor(() => {
         expect(screen.getAllByText('113.86').length).toBeGreaterThan(0);
-        expect(screen.getByTitle('Subbed in for David Montgomery')).toHaveTextContent('Austin Ekeler 7.20');
+        expect(screen.queryByTitle('Subbed in for David Montgomery')).not.toBeInTheDocument();
+        expect(screen.queryByText(/Austin Ekeler/)).not.toBeInTheDocument();
+        expect(document.querySelector('.auto-sub')).toBeNull();
       });
       expect(screen.getAllByText('GoodWillHunting').length).toBeGreaterThan(0);
     });
