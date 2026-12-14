@@ -357,4 +357,59 @@ describe('FantasyDashboard', () => {
       expect(screen.getAllByText('GoodWillHunting').length).toBeGreaterThan(0);
     });
   });
+
+  describe('Playoff picture lock badges', () => {
+    const season = String(new Date().getFullYear());
+    const lockTeams = () =>
+      Array.from(document.querySelectorAll('.playoff-table .clinch-lock')).map((el) =>
+        el.closest('td').textContent.replace('🔒', '').trim()
+      );
+
+    // 14 identical weeks: Teams 1-5 on top (150..110), Team 6 close behind at 100.
+    // After 13 weeks (1 left) Teams 1-3 are mathematically safe; after week 14 is final all 5 are.
+    function mockLeague({ stateWeek, stateFails = false }) {
+      mockSleeper({
+        maxWeek: 14,
+        top: [150, 140, 130, 120, 110, 100],
+        bottom: [50, 45, 40, 35, 30, 25],
+        onGet: (url) => {
+          if (String(url).includes('/state/nfl')) {
+            return stateFails
+              ? Promise.reject(new Error('state down'))
+              : Promise.resolve({ data: { season, season_type: 'regular', week: stateWeek } });
+          }
+          return null;
+        }
+      });
+    }
+
+    beforeEach(() => {
+      global.localStorage.getItem.mockImplementation((key) => (key === 'selectedSeason' ? season : null));
+    });
+
+    afterEach(() => {
+      global.localStorage.getItem.mockReset();
+      global.localStorage.getItem.mockReturnValue(null);
+    });
+
+    it('locks only teams that cannot be caught while week 14 is still in progress', async () => {
+      mockLeague({ stateWeek: 14 });
+      render(<FantasyDashboard />);
+      await waitFor(() => expect(lockTeams().sort()).toEqual(['Team 1', 'Team 2', 'Team 3']));
+    });
+
+    it('adds locks as soon as the week is final (Sleeper rolls to week 15), before week 15 scores exist', async () => {
+      mockLeague({ stateWeek: 15 });
+      render(<FantasyDashboard />);
+      await waitFor(() =>
+        expect(lockTeams().sort()).toEqual(['Team 1', 'Team 2', 'Team 3', 'Team 4', 'Team 5'])
+      );
+    });
+
+    it('falls back to treating the latest scored week as in progress when NFL state is unavailable', async () => {
+      mockLeague({ stateWeek: 15, stateFails: true });
+      render(<FantasyDashboard />);
+      await waitFor(() => expect(lockTeams().sort()).toEqual(['Team 1', 'Team 2', 'Team 3']));
+    });
+  });
 });

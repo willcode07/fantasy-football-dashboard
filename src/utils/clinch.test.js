@@ -4,6 +4,7 @@ import {
     maxMNPSPerWeek,
     getWeeksRemaining,
     getQualifierCount,
+    getCompletedWeeks,
     getMNPSMultiplier,
     CLINCH_DEFAULTS
 } from './clinch';
@@ -140,5 +141,34 @@ describe('computeClinchStatus', () => {
         const teams = mk(100, 90, 80);
         const r = computeClinchStatus(teams, { ...base, weeksRemaining: 0, qualifiers: 2 });
         expect(r['3']).toMatchObject({ status: 'eliminated', teamsAlreadyAhead: 2 });
+    });
+});
+
+describe('getCompletedWeeks', () => {
+    const regular = (week) => ({ season: '2026', season_type: 'regular', week });
+
+    test('without NFL state, the latest scored week is treated as in progress', () => {
+        expect(getCompletedWeeks({ nflState: null, season: '2026', currentWeekNumber: 14 })).toBe(13);
+        expect(getCompletedWeeks({ nflState: null, season: '2026', currentWeekNumber: 1 })).toBe(0);
+    });
+
+    test('while Sleeper is still on the latest scored week, that week is not final', () => {
+        expect(getCompletedWeeks({ nflState: regular(14), season: '2026', currentWeekNumber: 14 })).toBe(13);
+    });
+
+    test('once Sleeper rolls to the next week, the scored week is final even before new scores exist', () => {
+        expect(getCompletedWeeks({ nflState: regular(15), season: '2026', currentWeekNumber: 14 })).toBe(14);
+        expect(getCompletedWeeks({ nflState: regular(9), season: '2026', currentWeekNumber: 8 })).toBe(8);
+    });
+
+    test('never counts weeks we have no data for, and never more than the regular season', () => {
+        expect(getCompletedWeeks({ nflState: regular(12), season: '2026', currentWeekNumber: 8 })).toBe(8);
+        expect(getCompletedWeeks({ nflState: regular(17), season: '2026', currentWeekNumber: 17 })).toBe(14);
+    });
+
+    test('ignores state for a different season and handles post/pre season', () => {
+        expect(getCompletedWeeks({ nflState: { ...regular(15), season: '2025' }, season: '2026', currentWeekNumber: 14 })).toBe(13);
+        expect(getCompletedWeeks({ nflState: { season: '2026', season_type: 'post', week: 1 }, season: '2026', currentWeekNumber: 14 })).toBe(14);
+        expect(getCompletedWeeks({ nflState: { season: '2026', season_type: 'pre', week: 1 }, season: '2026', currentWeekNumber: 1 })).toBe(0);
     });
 });

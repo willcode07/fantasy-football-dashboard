@@ -219,7 +219,7 @@ describe('Live Data Integration Tests', () => {
       const apiCalls = mockedAxios.get.mock.calls;
       const uniqueEndpoints = new Set(apiCalls.map(call => call[0]));
       
-      expect(uniqueEndpoints.size).toBeLessThanOrEqual(4); // rosters, users, scored week, one probe past it
+      expect(uniqueEndpoints.size).toBeLessThanOrEqual(5); // rosters, users, NFL state, scored week, one probe past it
       expect([...uniqueEndpoints].some((url) => url.includes('/stats/'))).toBe(false);
     });
 

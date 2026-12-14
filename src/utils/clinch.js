@@ -51,6 +51,43 @@ export const getWeeksRemaining = (completedWeeks, regularSeasonWeeks = CLINCH_DE
     Math.max(0, regularSeasonWeeks - Math.max(0, completedWeeks));
 
 /**
+ * Regular-season weeks that are FINAL, so the lock badge appears the moment a team's spot is
+ * mathematically secure instead of waiting for the next week's games to start.
+ *
+ * currentWeekNumber in the dashboard is the latest week with any points, so it stays on the
+ * just-finished week until the next week's games begin (Thursday). Sleeper's NFL state
+ * (https://api.sleeper.app/v1/state/nfl) advances the week on Tuesday, which tells us the
+ * previous week is final. Without usable state data we fall back to "latest week with points is
+ * still in progress" (never shows a lock early).
+ *
+ * @param {Object} opts
+ * @param {{season?: string, season_type?: string, week?: number}|null} [opts.nflState]
+ * @param {string|number} opts.season           Season being displayed.
+ * @param {number} opts.currentWeekNumber       Latest week that has points in the data.
+ */
+export const getCompletedWeeks = ({
+    nflState = null,
+    season,
+    currentWeekNumber = 0,
+    regularSeasonWeeks = CLINCH_DEFAULTS.REGULAR_SEASON_WEEKS
+} = {}) => {
+    const fallback = Math.max(0, Math.min(regularSeasonWeeks, currentWeekNumber - 1));
+    if (!nflState || String(nflState.season) !== String(season)) return fallback;
+
+    let fromState = fallback;
+    if (nflState.season_type === 'regular') {
+        fromState = Math.max(0, (Number(nflState.week) || 0) - 1);
+    } else if (nflState.season_type === 'post' || nflState.season_type === 'off') {
+        fromState = regularSeasonWeeks;
+    } else if (nflState.season_type === 'pre') {
+        fromState = 0;
+    }
+    // Never count a week we have no data for.
+    const dataBacked = Math.min(fromState, currentWeekNumber);
+    return Math.max(0, Math.min(regularSeasonWeeks, Math.max(fallback, dataBacked)));
+};
+
+/**
  * Collapse dashboard seasonData ([{week, roster_id, points, mnps}]) into per-team totals
  * using only final weeks (week <= completedWeeks).
  * Optionally pass rosterIds so teams without data yet still appear with zeros.

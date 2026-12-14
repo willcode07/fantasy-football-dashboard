@@ -8,7 +8,7 @@ import {
     fetchPlayerNames,
     weekNeedsPlayedCheck
 } from '../utils/autoSubs';
-import { buildTeamTotals, computeClinchStatus, getQualifierCount, getWeeksRemaining } from '../utils/clinch';
+import { buildTeamTotals, computeClinchStatus, getCompletedWeeks, getQualifierCount, getWeeksRemaining } from '../utils/clinch';
 
 // Stable league IDs mapping for each season and league type
 const LEAGUE_IDS = {
@@ -154,6 +154,25 @@ function FantasyDashboard() {
     };
 
     const [currentWeekNumber, setCurrentWeekNumber] = useState(1);
+
+    // Sleeper's NFL state tells us when a week is final (it advances on Tuesday), so a clinch
+    // lock can show before the next week's games start. Refetched on every auto-refresh.
+    const [nflState, setNflState] = useState(null);
+    useEffect(() => {
+        if (!isProjectedSeason) return undefined;
+        let cancelled = false;
+        (async () => {
+            try {
+                const response = await axios.get('https://api.sleeper.app/v1/state/nfl', { timeout: 3000 });
+                if (!cancelled && response?.data && typeof response.data === 'object' && !Array.isArray(response.data)) {
+                    setNflState(response.data);
+                }
+            } catch (stateError) {
+                // Non-fatal: lock logic falls back to the latest week with points.
+            }
+        })();
+        return () => { cancelled = true; };
+    }, [isProjectedSeason, refreshTrigger]);
 
     // Fetch current week number
     useEffect(() => {
@@ -662,10 +681,12 @@ function FantasyDashboard() {
     const champion = championshipData.length > 0 ? championshipData[0] : null;
 
     // Playoff clinch status (lock badge). Only meaningful while regular-season weeks remain.
-    // The in-progress week is treated as not final, so a clinch is never shown early.
+    // Computed from live standings on every render: a team is locked when fewer than the number of
+    // playoff spots can still catch it. The in-progress week is treated as not final, so a clinch
+    // is never shown early; a finished week counts as final once Sleeper rolls to the next week.
     const clinchStatuses = (() => {
         if (!isProjectedSeason || currentWeekNumber >= 15 || seasonData.length === 0) return {};
-        const completedWeeks = Math.max(0, currentWeekNumber - 1);
+        const completedWeeks = getCompletedWeeks({ nflState, season: selectedSeason, currentWeekNumber });
         const totals = buildTeamTotals(seasonData, completedWeeks, Object.keys(teamNames || {}));
         return computeClinchStatus(totals, {
             weeksRemaining: getWeeksRemaining(completedWeeks),
