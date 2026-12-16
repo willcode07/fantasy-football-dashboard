@@ -8,7 +8,7 @@ import {
     fetchPlayerNames,
     weekNeedsPlayedCheck
 } from '../utils/autoSubs';
-import { buildTeamTotals, computeClinchStatus, getCompletedWeeks, getQualifierCount, getWeeksRemaining } from '../utils/clinch';
+import { buildTeamTotals, computeClinchStatus, getCompletedWeeks, getLastFinalWeek, getQualifierCount, getWeeksRemaining } from '../utils/clinch';
 
 // Stable league IDs mapping for each season and league type
 const LEAGUE_IDS = {
@@ -695,6 +695,21 @@ function FantasyDashboard() {
         });
     })();
 
+    // Week finality for display (live / provisional markers, champion badge). Completed seasons are
+    // always final. For the current season, a week is final once Sleeper's NFL state has moved past
+    // it; if that state is unavailable the latest week with points counts as still in progress.
+    const lastFinalWeek = isProjectedSeason
+        ? getLastFinalWeek({ nflState, season: selectedSeason, currentWeekNumber })
+        : 17;
+    const liveWeek = isProjectedSeason && currentWeekNumber > lastFinalWeek ? currentWeekNumber : null;
+    const isWeekLive = (week) => liveWeek !== null && week === liveWeek;
+    // Week 17 is final (or the season is a completed one), so the champion is decided.
+    const championDecided = !isProjectedSeason || lastFinalWeek >= 17;
+    const showChampion = championDecided;
+    const showLeader = isProjectedSeason && !championDecided && currentWeekNumber >= 15;
+    const regularSeasonHasLiveWeek = liveWeek !== null && liveWeek <= 14;
+    const liveTotalsNote = regularSeasonHasLiveWeek ? 'Includes Week ' + liveWeek + ', which is still in progress' : undefined;
+
     // Organize team data with sorting capability
     const organizeTeamData = () => {
         const teamStats = {};
@@ -973,9 +988,11 @@ function FantasyDashboard() {
                                             <th>Team</th>
                                             {isProjectedSeason && currentWeekNumber >= 15 ? (
                                                 <>
-                                                    <th>Week 15</th>
-                                                    <th>Week 16</th>
-                                                    <th>Week 17</th>
+                                                    {[15, 16, 17].map(week => (
+                                                        <th key={week} className={isWeekLive(week) ? 'live-week' : ''}>
+                                                            Week {week}{isWeekLive(week) ? ' (Live)' : ''}
+                                                        </th>
+                                                    ))}
                                                 </>
                                             ) : isProjectedSeason ? (
                                                 <>
@@ -990,27 +1007,45 @@ function FantasyDashboard() {
                                                     <th>Week 17</th>
                                                 </>
                                             )}
-                                            <th>{isProjectedSeason && currentWeekNumber >= 15 ? 'Championship Points' : isProjectedSeason ? 'Total Points' : 'Playoff Points'}</th>
-                                            <th>{isProjectedSeason && currentWeekNumber >= 15 ? 'Championship MNPS' : isProjectedSeason ? 'Total MNPS' : 'Playoff MNPS'}</th>
+                                            <th className={isProjectedSeason && currentWeekNumber >= 15 && liveWeek !== null && liveWeek >= 15 ? 'provisional-total' : ''}>
+                                                {isProjectedSeason && currentWeekNumber >= 15 ? 'Championship Points' : isProjectedSeason ? 'Total Points' : 'Playoff Points'}
+                                                {isProjectedSeason && currentWeekNumber >= 15 && liveWeek !== null && liveWeek >= 15 ? ' (Live)' : ''}
+                                            </th>
+                                            <th className={isProjectedSeason && currentWeekNumber >= 15 && liveWeek !== null && liveWeek >= 15 ? 'provisional-total' : ''}>
+                                                {isProjectedSeason && currentWeekNumber >= 15 ? 'Championship MNPS' : isProjectedSeason ? 'Total MNPS' : 'Playoff MNPS'}
+                                                {isProjectedSeason && currentWeekNumber >= 15 && liveWeek !== null && liveWeek >= 15 ? ' (Live)' : ''}
+                                            </th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {championshipData.map(([rosterId, data]) => (
-                                            <tr key={rosterId} className={(!isProjectedSeason || (isProjectedSeason && currentWeekNumber >= 17)) && rosterId === champion?.[0] ? 'champion-row' : ''}>
+                                            <tr key={rosterId} className={showChampion && rosterId === champion?.[0] ? 'champion-row' : ''}>
                                                 <td className="team-name">
                                                     {data.teamName}
                                                     {clinchStatuses[rosterId]?.status === 'clinched' && (
                                                         <span className="clinch-lock" title="Clinched playoff berth" aria-label="Clinched playoff berth" role="img">🔒</span>
                                                     )}
-                                                    {(!isProjectedSeason || (isProjectedSeason && currentWeekNumber >= 17)) && rosterId === champion?.[0] && 
+                                                    {showChampion && rosterId === champion?.[0] && 
                                                         <span className="champion-badge">🏆 Champion</span>
                                                     }
+                                                    {showLeader && rosterId === champion?.[0] && (
+                                                        <span
+                                                            className="leading-badge"
+                                                            title={liveWeek !== null ? 'Provisional: Week ' + liveWeek + ' is still in progress' : 'Provisional until Week 17 is final'}
+                                                        >
+                                                            Leading
+                                                        </span>
+                                                    )}
                                                 </td>
                                                 {isProjectedSeason && currentWeekNumber >= 15 ? (
                                                     [15, 16, 17].map(week => (
                                                         <td 
                                                             key={week} 
-                                                            className={data.weeks[week] && data.weeks[week].isHighest ? 'top-6' : ''}
+                                                            className={[
+                                                                data.weeks[week] && data.weeks[week].isHighest ? 'top-6' : '',
+                                                                isWeekLive(week) ? 'provisional' : ''
+                                                            ].join(' ').trim()}
+                                                            title={isWeekLive(week) ? 'Week ' + week + ' is live: scores and highlight are provisional' : undefined}
                                                         >
                                                             {data.weeks[week] ? (
                                                                 <>
@@ -1082,7 +1117,11 @@ function FantasyDashboard() {
                                                     [15, 16, 17].map(week => (
                                                         <td 
                                                             key={week} 
-                                                            className={data.weeks[week] && data.weeks[week].isHighest ? 'top-6' : ''}
+                                                            className={[
+                                                                data.weeks[week] && data.weeks[week].isHighest ? 'top-6' : '',
+                                                                isWeekLive(week) ? 'provisional' : ''
+                                                            ].join(' ').trim()}
+                                                            title={isWeekLive(week) ? 'Week ' + week + ' is live: scores and highlight are provisional' : undefined}
                                                         >
                                                             {data.weeks[week] ? (
                                                                 <>
@@ -1121,33 +1160,39 @@ function FantasyDashboard() {
                                             </th>
                                             {weekNumbers.map(week => {
                                                 const isCurrentWeek = week === currentWeekNumber;
+                                                const weekLive = isWeekLive(week);
+                                                const weekLabel = weekLive ? '(Live)' : isCurrentWeek && isProjectedSeason ? '(Final)' : isCurrentWeek ? '(Current)' : '';
                                                 return (
                                                     <th 
                                                         key={week} 
-                                                        className="sortable"
+                                                        className={'sortable' + (weekLive ? ' live-week' : '')}
                                                         onClick={() => handleSort(`week_${week}`)}
+                                                        title={weekLive ? 'Week in progress: scores, MNPS and top finishes are provisional' : undefined}
                                                     >
-                                                        Week {week} {isCurrentWeek ? '(Current)' : ''} {getSortIcon(`week_${week}`)}
+                                                        Week {week} {weekLabel} {getSortIcon(`week_${week}`)}
                                                     </th>
                                                 );
                                             })}
                                             <th 
-                                                className="total-col sortable" 
+                                                className={'total-col sortable' + (regularSeasonHasLiveWeek ? ' provisional-total' : '')}
                                                 onClick={() => handleSort('topCount')}
+                                                title={liveTotalsNote}
                                             >
-                                                Top {leagueType === 'dynasty' ? '5s' : '6s'} {getSortIcon('topCount')}
+                                                Top {leagueType === 'dynasty' ? '5s' : '6s'} {getSortIcon('topCount')}{regularSeasonHasLiveWeek ? ' (Live)' : ''}
                                             </th>
                                             <th 
-                                                className="total-col sortable" 
+                                                className={'total-col sortable' + (regularSeasonHasLiveWeek ? ' provisional-total' : '')}
                                                 onClick={() => handleSort('totalPoints')}
+                                                title={liveTotalsNote}
                                             >
-                                                Total Points {getSortIcon('totalPoints')}
+                                                Total Points {getSortIcon('totalPoints')}{regularSeasonHasLiveWeek ? ' (Live)' : ''}
                                             </th>
                                             <th 
-                                                className="total-col sortable" 
+                                                className={'total-col sortable' + (regularSeasonHasLiveWeek ? ' provisional-total' : '')}
                                                 onClick={() => handleSort('totalMNPS')}
+                                                title={liveTotalsNote}
                                             >
-                                                Total MNPS {getSortIcon('totalMNPS')}
+                                                Total MNPS {getSortIcon('totalMNPS')}{regularSeasonHasLiveWeek ? ' (Live)' : ''}
                                             </th>
                                         </tr>
                                     </thead>
@@ -1158,11 +1203,13 @@ function FantasyDashboard() {
                                                 {weekNumbers.map(week => {
                                                     const weekData = data.weeklyData[week];
                                                     const shouldShowTop = weekData && weekData.isTop;
+                                                    const weekLive = isWeekLive(week);
                                                     
                                                     return (
                                                         <td 
                                                             key={week} 
-                                                            className={`${shouldShowTop ? 'top-6' : ''}`}
+                                                            className={(shouldShowTop ? 'top-6' : '') + (weekLive ? ' provisional' : '')}
+                                                            title={weekLive ? 'Week ' + week + ' is live: score' + (shouldShowTop ? ' and top finish' : '') + ' provisional' : undefined}
                                                         >
                                                             {weekData ? (
                                                                 <>

@@ -88,6 +88,48 @@ export const getCompletedWeeks = ({
 };
 
 /**
+ * Latest week of the season that is FINAL, across the whole season (regular season + playoffs,
+ * weeks 1-17), for display decisions such as the champion badge and "live week" labels.
+ *
+ * Same rules as getCompletedWeeks, but not capped at week 14:
+ *   - Sleeper state for this season, season_type "regular": weeks before state.week are final.
+ *   - season_type "post" or "off": the whole fantasy season is over.
+ *   - Sleeper has already moved on to a later season: the displayed season is over.
+ *   - No usable state: the latest week that has points is treated as still in progress, so a
+ *     champion or "final" marker is never shown early.
+ */
+export const getLastFinalWeek = ({
+    nflState = null,
+    season,
+    currentWeekNumber = 0,
+    lastWeek = 17
+} = {}) => {
+    const fallback = Math.max(0, Math.min(lastWeek, currentWeekNumber - 1));
+    if (!nflState) return fallback;
+    const stateSeason = parseInt(nflState.season, 10);
+    const shownSeason = parseInt(season, 10);
+    if (Number.isFinite(stateSeason) && Number.isFinite(shownSeason) && stateSeason > shownSeason) {
+        return Math.max(fallback, Math.min(lastWeek, currentWeekNumber));
+    }
+    if (String(nflState.season) !== String(season)) return fallback;
+
+    let fromState = fallback;
+    if (nflState.season_type === 'regular') {
+        fromState = Math.max(0, (Number(nflState.week) || 0) - 1);
+    } else if (nflState.season_type === 'post' || nflState.season_type === 'off') {
+        fromState = lastWeek;
+    } else if (nflState.season_type === 'pre') {
+        fromState = 0;
+    }
+    const dataBacked = Math.min(fromState, currentWeekNumber);
+    return Math.max(0, Math.min(lastWeek, Math.max(fallback, dataBacked)));
+};
+
+/** True when the week has points but is not final yet (the live / provisional week). */
+export const isWeekInProgress = (week, lastFinalWeek, currentWeekNumber) =>
+    week > lastFinalWeek && week <= currentWeekNumber;
+
+/**
  * Collapse dashboard seasonData ([{week, roster_id, points, mnps}]) into per-team totals
  * using only final weeks (week <= completedWeeks).
  * Optionally pass rosterIds so teams without data yet still appear with zeros.

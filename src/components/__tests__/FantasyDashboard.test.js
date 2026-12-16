@@ -412,4 +412,116 @@ describe('FantasyDashboard', () => {
       await waitFor(() => expect(lockTeams().sort()).toEqual(['Team 1', 'Team 2', 'Team 3']));
     });
   });
+
+  describe('Week finality: champion badge and live week markers', () => {
+    const season = String(new Date().getFullYear());
+    const top = [150, 140, 130, 120, 110, 100];
+    const bottom = [50, 45, 40, 35, 30, 25];
+
+    function mockLeague({ maxWeek, stateWeek, seasonType = 'regular', stateFails = false, stateSeason = season }) {
+      mockSleeper({
+        maxWeek,
+        top,
+        bottom,
+        onGet: (url) => {
+          if (String(url).includes('/state/nfl')) {
+            return stateFails
+              ? Promise.reject(new Error('state down'))
+              : Promise.resolve({ data: { season: stateSeason, season_type: seasonType, week: stateWeek } });
+          }
+          return null;
+        }
+      });
+    }
+
+    const seasonHeader = (week) =>
+      Array.from(document.querySelectorAll('.season-table thead th')).find((th) =>
+        th.textContent.trim().startsWith('Week ' + week + ' ')
+      );
+    const playoffHeader = (week) =>
+      Array.from(document.querySelectorAll('.playoff-table thead th')).find((th) =>
+        th.textContent.trim().startsWith('Week ' + week)
+      );
+    const waitForSeasonTable = () =>
+      waitFor(() => expect(document.querySelectorAll('.season-table tbody tr').length).toBe(12));
+
+    beforeEach(() => {
+      global.localStorage.getItem.mockImplementation((key) => (key === 'selectedSeason' ? season : null));
+    });
+
+    afterEach(() => {
+      global.localStorage.getItem.mockReset();
+      global.localStorage.getItem.mockReturnValue(null);
+    });
+
+    it('marks the current week Live and its top finishes and totals provisional while it is in progress', async () => {
+      mockLeague({ maxWeek: 10, stateWeek: 10 });
+      render(<FantasyDashboard />);
+      await waitForSeasonTable();
+      await waitFor(() => expect(seasonHeader(10).textContent).toContain('(Live)'));
+      expect(seasonHeader(9).textContent).not.toContain('(Live)');
+      const liveCells = document.querySelectorAll('.season-table tbody td.provisional');
+      expect(liveCells.length).toBe(12);
+      expect(document.querySelectorAll('.season-table tbody td.top-6.provisional').length).toBe(6);
+      // Earlier weeks keep the settled (green) highlight.
+      const settledTop = Array.from(document.querySelectorAll('.season-table tbody td.top-6')).filter(
+        (td) => !td.classList.contains('provisional')
+      );
+      expect(settledTop.length).toBe(6 * 9);
+      const totalHeaders = Array.from(document.querySelectorAll('.season-table thead th.total-col'));
+      expect(totalHeaders.every((th) => th.textContent.includes('(Live)'))).toBe(true);
+    });
+
+    it('marks the latest scored week Final once Sleeper rolls to the next week, with no live markers', async () => {
+      mockLeague({ maxWeek: 10, stateWeek: 11 });
+      render(<FantasyDashboard />);
+      await waitForSeasonTable();
+      await waitFor(() => expect(seasonHeader(10).textContent).toContain('(Final)'));
+      expect(document.querySelectorAll('.season-table .provisional').length).toBe(0);
+      expect(document.querySelectorAll('.season-table thead .live-week').length).toBe(0);
+    });
+
+    it('shows the leader as Leading, not Champion, while week 17 is in progress', async () => {
+      mockLeague({ maxWeek: 17, stateWeek: 17 });
+      render(<FantasyDashboard />);
+      await waitFor(() => expect(document.querySelector('.playoff-table .leading-badge')).not.toBeNull());
+      expect(document.querySelector('.champion-badge')).toBeNull();
+      expect(document.querySelector('.playoff-table tr.champion-row')).toBeNull();
+      expect(playoffHeader(17).textContent).toContain('(Live)');
+      expect(playoffHeader(16).textContent).not.toContain('(Live)');
+      expect(document.querySelectorAll('.playoff-table tbody td.provisional').length).toBeGreaterThan(0);
+    });
+
+    it('shows the champion once week 17 is final (Sleeper moves to week 18)', async () => {
+      mockLeague({ maxWeek: 17, stateWeek: 18 });
+      render(<FantasyDashboard />);
+      await waitFor(() => expect(document.querySelector('.champion-badge')).not.toBeNull());
+      expect(document.querySelector('.playoff-table tr.champion-row')).not.toBeNull();
+      expect(document.querySelector('.leading-badge')).toBeNull();
+      expect(document.querySelectorAll('.playoff-table tbody td.provisional').length).toBe(0);
+    });
+
+    it('shows the champion once the NFL regular season is over (postseason)', async () => {
+      mockLeague({ maxWeek: 17, stateWeek: 1, seasonType: 'post' });
+      render(<FantasyDashboard />);
+      await waitFor(() => expect(document.querySelector('.champion-badge')).not.toBeNull());
+    });
+
+    it('does not show the champion early when the NFL state call fails', async () => {
+      mockLeague({ maxWeek: 17, stateWeek: 18, stateFails: true });
+      render(<FantasyDashboard />);
+      await waitFor(() => expect(document.querySelector('.playoff-table .leading-badge')).not.toBeNull());
+      expect(document.querySelector('.champion-badge')).toBeNull();
+    });
+
+    it('still shows the champion for completed past seasons', async () => {
+      global.localStorage.getItem.mockImplementation((key) =>
+        key === 'selectedSeason' ? String(Number(season) - 1) : null
+      );
+      mockLeague({ maxWeek: 17, stateWeek: 15 });
+      render(<FantasyDashboard />);
+      await waitFor(() => expect(document.querySelector('.champion-badge')).not.toBeNull());
+      expect(document.querySelector('.leading-badge')).toBeNull();
+    });
+  });
 });

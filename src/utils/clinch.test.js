@@ -5,6 +5,8 @@ import {
     getWeeksRemaining,
     getQualifierCount,
     getCompletedWeeks,
+    getLastFinalWeek,
+    isWeekInProgress,
     getMNPSMultiplier,
     CLINCH_DEFAULTS
 } from './clinch';
@@ -170,5 +172,39 @@ describe('getCompletedWeeks', () => {
         expect(getCompletedWeeks({ nflState: { ...regular(15), season: '2025' }, season: '2026', currentWeekNumber: 14 })).toBe(13);
         expect(getCompletedWeeks({ nflState: { season: '2026', season_type: 'post', week: 1 }, season: '2026', currentWeekNumber: 14 })).toBe(14);
         expect(getCompletedWeeks({ nflState: { season: '2026', season_type: 'pre', week: 1 }, season: '2026', currentWeekNumber: 1 })).toBe(0);
+    });
+});
+
+describe('getLastFinalWeek (whole season, weeks 1-17)', () => {
+    const regular = (week, season = '2026') => ({ season, season_type: 'regular', week });
+
+    test('week 17 is not final while Sleeper is still on week 17', () => {
+        expect(getLastFinalWeek({ nflState: regular(17), season: '2026', currentWeekNumber: 17 })).toBe(16);
+    });
+
+    test('week 17 is final once Sleeper moves past it (week 18) or the season is post/off', () => {
+        expect(getLastFinalWeek({ nflState: regular(18), season: '2026', currentWeekNumber: 17 })).toBe(17);
+        expect(getLastFinalWeek({ nflState: { season: '2026', season_type: 'post', week: 1 }, season: '2026', currentWeekNumber: 17 })).toBe(17);
+        expect(getLastFinalWeek({ nflState: { season: '2026', season_type: 'off', week: 1 }, season: '2026', currentWeekNumber: 17 })).toBe(17);
+    });
+
+    test('a later Sleeper season means the displayed season is over', () => {
+        expect(getLastFinalWeek({ nflState: regular(3, '2027'), season: '2026', currentWeekNumber: 17 })).toBe(17);
+    });
+
+    test('without usable state, the latest scored week is in progress', () => {
+        expect(getLastFinalWeek({ nflState: null, season: '2026', currentWeekNumber: 17 })).toBe(16);
+        expect(getLastFinalWeek({ nflState: regular(18, '2025'), season: '2026', currentWeekNumber: 16 })).toBe(15);
+    });
+
+    test('matches getCompletedWeeks during the regular season', () => {
+        expect(getLastFinalWeek({ nflState: regular(15), season: '2026', currentWeekNumber: 14 })).toBe(14);
+        expect(getLastFinalWeek({ nflState: regular(16), season: '2026', currentWeekNumber: 16 })).toBe(15);
+    });
+
+    test('isWeekInProgress flags only the scored-but-not-final week', () => {
+        expect(isWeekInProgress(16, 15, 16)).toBe(true);
+        expect(isWeekInProgress(15, 15, 16)).toBe(false);
+        expect(isWeekInProgress(17, 15, 16)).toBe(false);
     });
 });

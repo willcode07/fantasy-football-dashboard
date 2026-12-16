@@ -455,3 +455,40 @@ td {
     font-size: 0.85em;
     cursor: help;
 }
+
+/* Live / provisional week (week still in progress) */
+.live-week {
+    color: #ffb74d; /* Amber: week still in progress */
+}
+
+td.provisional {
+    font-style: italic;
+}
+
+td.provisional .points,
+td.provisional .mnps {
+    opacity: 0.85;
+}
+
+/* Provisional top finish / high score: amber check instead of the settled green one */
+.top-6.provisional::after {
+    content: '✓';
+    color: #ffb74d;
+}
+
+th.provisional-total {
+    color: #ffb74d;
+}
+
+/* Leader during the playoffs, before Week 17 is final */
+.leading-badge {
+    display: inline-block;
+    margin-left: 8px;
+    padding: 4px 8px;
+    background: transparent;
+    color: #ffd700;
+    border: 1px dashed #ffd700;
+    border-radius: 4px;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
