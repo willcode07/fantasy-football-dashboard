@@ -492,3 +492,103 @@ th.provisional-total {
     font-size: 0.85rem;
     font-weight: 600;
 }
+
+/* Handicap Toggle Styles */
+.handicap-toggle-container {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    background: #2a2a2a;
+    border-radius: 8px;
+    flex-wrap: wrap;
+}
+
+.handicap-toggle-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.handicap-toggle-checkbox {
+    display: none;
+}
+
+.handicap-toggle-slider {
+    position: relative;
+    width: 48px;
+    height: 24px;
+    background: #444444;
+    border-radius: 24px;
+    transition: background-color 0.3s ease;
+}
+
+.handicap-toggle-slider::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 20px;
+    height: 20px;
+    background: #ffffff;
+    border-radius: 50%;
+    transition: transform 0.3s ease;
+}
+
+.handicap-toggle-checkbox:checked + .handicap-toggle-slider {
+    background: #4caf50;
+}
+
+.handicap-toggle-checkbox:checked + .handicap-toggle-slider::after {
+    transform: translateX(24px);
+}
+
+.handicap-toggle-text {
+    font-weight: 600;
+    color: #ffffff;
+    font-size: 0.95rem;
+}
+
+.handicap-toggle-hint {
+    color: #b0bec5;
+    font-size: 0.85rem;
+    font-style: italic;
+}
+
+/* Reg Szn Avg Column */
+.reg-szn-avg-col {
+    background-color: #2d3748 !important;
+    font-weight: 600;
+}
+
+th.reg-szn-avg-col {
+    background-color: #2d3748 !important;
+    color: #68d391;
+}
+
+td.reg-szn-avg-col .points {
+    color: #68d391;
+}
+
+/* Playoff Total Column */
+.playoff-total {
+    background-color: #333333 !important;
+    font-weight: 700;
+    font-size: 1.05rem;
+}
+
+/* Responsive adjustments for handicap toggle */
+@media (max-width: 768px) {
+    .handicap-toggle-container {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+    }
+    
+    .handicap-toggle-hint {
+        margin-left: 0;
+    }
+}

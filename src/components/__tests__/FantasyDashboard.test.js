@@ -202,11 +202,13 @@ describe('FantasyDashboard', () => {
     });
 
     it('should not auto-refresh for completed seasons', async () => {
-      mockSleeper({ maxWeek: 1 });
+      // Mock successful API responses for all 17 weeks of a completed season
+      mockSleeper({ maxWeek: 17 });
       const setIntervalSpy = jest.spyOn(global, 'setInterval');
       global.localStorage.getItem.mockImplementation((key) => {
         if (key === 'selectedSeason') return '2024';
         if (key === 'leagueType') return 'redraft';
+        if (key === 'useRegSeasonHandicap') return 'true';
         if (key === 'fantasy_v3_redraft_2024') {
           return JSON.stringify({
             version: 'v3',
@@ -221,7 +223,7 @@ describe('FantasyDashboard', () => {
       render(<FantasyDashboard />);
 
       await waitFor(() => {
-        expect(screen.getByText('Team 1')).toBeInTheDocument();
+        expect(screen.getAllByText('Team 1').length).toBeGreaterThan(0);
       });
 
       const refreshIntervals = setIntervalSpy.mock.calls.filter(([, delay]) => delay === 60 * 1000);
@@ -440,7 +442,7 @@ describe('FantasyDashboard', () => {
       );
     const playoffHeader = (week) =>
       Array.from(document.querySelectorAll('.playoff-table thead th')).find((th) =>
-        th.textContent.trim().startsWith('Week ' + week)
+        th.textContent.trim().startsWith('W' + week)
       );
     const waitForSeasonTable = () =>
       waitFor(() => expect(document.querySelectorAll('.season-table tbody tr').length).toBe(12));
