@@ -70,6 +70,17 @@ function FantasyDashboard() {
         return localStorage.getItem('leagueType') || 'redraft';
     });
 
+    // Toggle for regular season average handicap in playoffs (default ON)
+    // Uses a getter function to safely read from localStorage at render time
+    const [useRegSeasonHandicap, setUseRegSeasonHandicap] = useState(() => {
+        try {
+            const stored = localStorage.getItem('useRegSeasonHandicap');
+            return stored === null ? true : stored === 'true';
+        } catch {
+            return true;
+        }
+    });
+
     const [leagueId, setLeagueId] = useState(LEAGUE_IDS[leagueType][selectedSeason]);
     const [seasonData, setSeasonData] = useState([]);
     const [teamNames, setTeamNames] = useState({});
@@ -492,11 +503,13 @@ function FantasyDashboard() {
                 regularSeasonStats[rosterId] = {
                     teamName: teamNames[rosterId],
                     totalPoints: 0,
-                    totalMNPS: 0
+                    totalMNPS: 0,
+                    weekCount: 0
                 };
             }
             regularSeasonStats[rosterId].totalPoints += entry.points;
             regularSeasonStats[rosterId].totalMNPS += entry.mnps;
+            regularSeasonStats[rosterId].weekCount += 1;
         });
 
         // Get top teams by MNPS (Dynasty: 4, Redraft: 5)
@@ -506,26 +519,40 @@ function FantasyDashboard() {
             .slice(0, topCount)
             .map(([rosterId, data]) => ({
                 rosterId,
-                regularSeasonMNPS: data.totalMNPS // Store regular season MNPS for display
+                regularSeasonMNPS: data.totalMNPS, // Store regular season MNPS for display
+                regularSeasonTotalPoints: data.totalPoints,
+                regularSeasonWeekCount: data.weekCount,
+                regSeasonAvg: data.weekCount > 0 ? data.totalPoints / data.weekCount : 0 // Average points per week
             }));
     };
 
     // Calculate championship data for top teams
-    const getChampionshipData = (topTeams) => {
+    // NEW: Includes regular season average as a handicap in the playoff total (when toggle is ON)
+    const getChampionshipData = (topTeams, includeHandicap = true) => {
         const championshipStats = {};
         const topRosterIds = topTeams.map(team => team.rosterId);
         const playoffStartWeek = 15;
         const playoffEndWeek = 17;
         const isInPlayoffChampionship = isProjectedSeason && currentWeekNumber >= playoffStartWeek;
         
-        // For projected season during weeks 15-17, show Playoff Championship with scoring from scratch
+        // Build a map of regular season average for each top team
+        const regSeasonAvgMap = {};
+        topTeams.forEach(team => {
+            regSeasonAvgMap[team.rosterId] = team.regSeasonAvg || 0;
+        });
+        
+        // For projected season during weeks 15-17, show Playoff Championship with Reg Szn Avg handicap
         if (isInPlayoffChampionship) {
-            // Include ONLY the top 5 MNPS teams from regular season for championship
+            // Include ONLY the top MNPS teams from regular season for championship
             topRosterIds.forEach(rosterId => {
+                const regSeasonAvg = regSeasonAvgMap[rosterId] || 0;
+                const handicapValue = includeHandicap ? regSeasonAvg : 0;
                 championshipStats[rosterId] = {
                     teamName: teamNames[rosterId] || `Team ${rosterId}`,
+                    regSeasonAvg: regSeasonAvg, // Always store the actual value for display
                     weeks: {},
-                    totalPoints: 0,
+                    playoffWeeksTotal: 0, // Sum of W15 + W16 + W17
+                    totalPoints: handicapValue, // Total starts at handicap (or 0 if toggle off)
                     totalMNPS: 0,
                     isProjected: true
                 };
@@ -544,7 +571,8 @@ function FantasyDashboard() {
                         isTop: entry.isTop,
                         isHighest: false // Initialize
                     };
-                    championshipStats[rosterId].totalPoints += entry.points;
+                    championshipStats[rosterId].playoffWeeksTotal += entry.points;
+                    championshipStats[rosterId].totalPoints += entry.points; // Add playoff week points to total
                     championshipStats[rosterId].totalMNPS += entry.mnps;
                 });
             });
@@ -571,28 +599,33 @@ function FantasyDashboard() {
                 }
             });
             
+            // Sort by total points (Reg Szn Avg + playoff weeks)
             return Object.entries(championshipStats)
-                .sort(([, a], [, b]) => b.totalMNPS - a.totalMNPS);
+                .sort(([, a], [, b]) => b.totalPoints - a.totalPoints);
         }
         
         // For projected season before week 15, show current top teams with their current stats
         if (isProjectedSeason) {
             topTeams.forEach(team => {
                 const rosterId = team.rosterId;
+                const regSeasonAvg = team.regSeasonAvg || 0;
+                const handicapValue = includeHandicap ? regSeasonAvg : 0;
                 championshipStats[rosterId] = {
                     teamName: teamNames[rosterId],
+                    regSeasonAvg: regSeasonAvg, // Always store the actual value for display
                     regularSeasonAverageMNPS: team.regularSeasonMNPS / Math.max(1, seasonData.filter(entry => 
-                        entry.roster_id.toString() === rosterId && entry.week <= currentWeekNumber
+                        entry.roster_id.toString() === rosterId && entry.week <= currentWeekNumber && entry.week <= 14
                     ).length), // Calculate average based on games played
                     weeks: {},
-                    totalPoints: 0,
+                    playoffWeeksTotal: 0,
+                    totalPoints: handicapValue, // Total starts at handicap (or 0 if toggle off)
                     totalMNPS: team.regularSeasonMNPS,
                     isProjected: true
                 };
                 
-                // Show current week data if available
+                // Show current week data if available (for preview)
                 const teamData = seasonData.filter(entry => 
-                    entry.roster_id.toString() === rosterId && entry.week <= currentWeekNumber
+                    entry.roster_id.toString() === rosterId && entry.week <= currentWeekNumber && entry.week <= 14
                 );
                 
                 teamData.forEach(entry => {
@@ -601,17 +634,32 @@ function FantasyDashboard() {
                         mnps: entry.mnps,
                         isTop: entry.isTop
                     };
-                    championshipStats[rosterId].totalPoints += entry.points;
                 });
             });
             
+            // Sort by total points (which is just Reg Szn Avg before playoffs start)
             return Object.entries(championshipStats)
-                .sort(([, a], [, b]) => b.totalMNPS - a.totalMNPS);
+                .sort(([, a], [, b]) => b.totalPoints - a.totalPoints);
         }
         
-        // For completed seasons, get actual playoff weeks data for top teams
+        // For completed seasons, get actual playoff weeks data for top teams with Reg Szn Avg handicap
         // Playoff weeks are typically 15-17, but can vary by season
-        // Note: playoffStartWeek and playoffEndWeek are already declared at the top of this function
+        
+        // First, initialize all top teams with their Reg Szn Avg
+        topRosterIds.forEach(rosterId => {
+            const teamData = topTeams.find(team => team.rosterId === rosterId);
+            const regSeasonAvg = teamData?.regSeasonAvg || 0;
+            const handicapValue = includeHandicap ? regSeasonAvg : 0;
+            championshipStats[rosterId] = {
+                teamName: teamNames[rosterId],
+                regSeasonAvg: regSeasonAvg, // Always store the actual value for display
+                regularSeasonAverageMNPS: teamData?.regularSeasonMNPS ? teamData.regularSeasonMNPS / (teamData.regularSeasonWeekCount || 14) : 0,
+                weeks: {},
+                playoffWeeksTotal: 0,
+                totalPoints: handicapValue, // Total starts at handicap (or 0 if toggle off)
+                totalMNPS: 0
+            };
+        });
         
         seasonData.forEach(entry => {
             if (entry.week < playoffStartWeek || entry.week > playoffEndWeek) return;
@@ -619,23 +667,13 @@ function FantasyDashboard() {
             const rosterId = entry.roster_id.toString();
             if (!topRosterIds.includes(rosterId)) return;
             
-            if (!championshipStats[rosterId]) {
-                const teamData = topTeams.find(team => team.rosterId === rosterId);
-                championshipStats[rosterId] = {
-                    teamName: teamNames[rosterId],
-                    regularSeasonAverageMNPS: teamData ? teamData.regularSeasonAverageMNPS : 0,
-                    weeks: {},
-                    totalPoints: 0,
-                    totalMNPS: 0
-                };
-            }
-            
             championshipStats[rosterId].weeks[entry.week] = {
                 points: entry.points,
                 mnps: entry.mnps,
                 isTop: true // Treat all as top for scoring
             };
-            championshipStats[rosterId].totalPoints += entry.points;
+            championshipStats[rosterId].playoffWeeksTotal += entry.points;
+            championshipStats[rosterId].totalPoints += entry.points; // Add to Reg Szn Avg base
             championshipStats[rosterId].totalMNPS += entry.mnps;
         });
 
@@ -671,13 +709,14 @@ function FantasyDashboard() {
             }
         });
 
+        // Sort by total points (Reg Szn Avg + playoff weeks), not MNPS
         return Object.entries(championshipStats)
-            .sort(([, a], [, b]) => b.totalMNPS - a.totalMNPS); // Sort by MNPS, not points
+            .sort(([, a], [, b]) => b.totalPoints - a.totalPoints);
     };
 
     // Only calculate these if we have data
     const topTeams = seasonData.length > 0 ? getTopTeamsRegularSeasonByMNPS() : [];
-    const championshipData = seasonData.length > 0 ? getChampionshipData(topTeams) : [];
+    const championshipData = seasonData.length > 0 ? getChampionshipData(topTeams, useRegSeasonHandicap) : [];
     const champion = championshipData.length > 0 ? championshipData[0] : null;
 
     // Playoff clinch status (lock badge). Only meaningful while regular-season weeks remain.
@@ -980,17 +1019,45 @@ function FantasyDashboard() {
                                 ? `Current Playoff Picture - Top ${leagueType === 'dynasty' ? '4' : '5'} MNPS Leaders (Rolling Preview)`
                                 : `Championship Playoffs - Top ${leagueType === 'dynasty' ? '4' : '5'} MNPS Qualifiers (Weeks 15-17)`}
                         </h2>
+                        
+                        {/* Regular Season Average Handicap Toggle */}
+                        <div className="handicap-toggle-container">
+                            <label className="handicap-toggle-label">
+                                <input
+                                    type="checkbox"
+                                    checked={useRegSeasonHandicap}
+                                    onChange={(e) => {
+                                        setUseRegSeasonHandicap(e.target.checked);
+                                        localStorage.setItem('useRegSeasonHandicap', e.target.checked.toString());
+                                    }}
+                                    className="handicap-toggle-checkbox"
+                                />
+                                <span className="handicap-toggle-slider"></span>
+                                <span className="handicap-toggle-text">
+                                    Reg Szn Avg Handicap {useRegSeasonHandicap ? 'ON' : 'OFF'}
+                                </span>
+                            </label>
+                            <span className="handicap-toggle-hint">
+                                {useRegSeasonHandicap 
+                                    ? 'Total = Reg Szn Avg + Playoff Weeks' 
+                                    : 'Total = Playoff Weeks Only'}
+                            </span>
+                        </div>
+                        
                         <div className="playoff-data">
                             <div className="table-wrapper">
                                 <table className="playoff-table">
                                     <thead>
                                         <tr>
                                             <th>Team</th>
+                                            {useRegSeasonHandicap && (
+                                                <th className="reg-szn-avg-col">Reg Szn Avg</th>
+                                            )}
                                             {isProjectedSeason && currentWeekNumber >= 15 ? (
                                                 <>
                                                     {[15, 16, 17].map(week => (
                                                         <th key={week} className={isWeekLive(week) ? 'live-week' : ''}>
-                                                            Week {week}{isWeekLive(week) ? ' (Live)' : ''}
+                                                            W{week}{isWeekLive(week) ? ' (Live)' : ''}
                                                         </th>
                                                     ))}
                                                 </>
@@ -1002,18 +1069,13 @@ function FantasyDashboard() {
                                                 </>
                                             ) : (
                                                 <>
-                                                    <th>Week 15</th>
-                                                    <th>Week 16</th>
-                                                    <th>Week 17</th>
+                                                    <th>W15</th>
+                                                    <th>W16</th>
+                                                    <th>W17</th>
                                                 </>
                                             )}
                                             <th className={isProjectedSeason && currentWeekNumber >= 15 && liveWeek !== null && liveWeek >= 15 ? 'provisional-total' : ''}>
-                                                {isProjectedSeason && currentWeekNumber >= 15 ? 'Championship Points' : isProjectedSeason ? 'Total Points' : 'Playoff Points'}
-                                                {isProjectedSeason && currentWeekNumber >= 15 && liveWeek !== null && liveWeek >= 15 ? ' (Live)' : ''}
-                                            </th>
-                                            <th className={isProjectedSeason && currentWeekNumber >= 15 && liveWeek !== null && liveWeek >= 15 ? 'provisional-total' : ''}>
-                                                {isProjectedSeason && currentWeekNumber >= 15 ? 'Championship MNPS' : isProjectedSeason ? 'Total MNPS' : 'Playoff MNPS'}
-                                                {isProjectedSeason && currentWeekNumber >= 15 && liveWeek !== null && liveWeek >= 15 ? ' (Live)' : ''}
+                                                Total{isProjectedSeason && currentWeekNumber >= 15 && liveWeek !== null && liveWeek >= 15 ? ' (Live)' : ''}
                                             </th>
                                         </tr>
                                     </thead>
@@ -1037,6 +1099,11 @@ function FantasyDashboard() {
                                                         </span>
                                                     )}
                                                 </td>
+                                                {useRegSeasonHandicap && (
+                                                    <td className="reg-szn-avg-col">
+                                                        <div className="points">{data.regSeasonAvg.toFixed(2)}</div>
+                                                    </td>
+                                                )}
                                                 {isProjectedSeason && currentWeekNumber >= 15 ? (
                                                     [15, 16, 17].map(week => (
                                                         <td 
@@ -1048,14 +1115,9 @@ function FantasyDashboard() {
                                                             title={isWeekLive(week) ? 'Week ' + week + ' is live: scores and highlight are provisional' : undefined}
                                                         >
                                                             {data.weeks[week] ? (
-                                                                <>
-                                                                    <div className="points">
-                                                                        {data.weeks[week].points.toFixed(2)}
-                                                                    </div>
-                                                                    <div className="mnps">
-                                                                        {data.weeks[week].mnps.toFixed(2)}
-                                                                    </div>
-                                                                </>
+                                                                <div className="points">
+                                                                    {data.weeks[week].points.toFixed(2)}
+                                                                </div>
                                                             ) : '-'}
                                                         </td>
                                                     ))
@@ -1066,14 +1128,9 @@ function FantasyDashboard() {
                                                                 const lastWeek = Math.max(...Object.keys(data.weeks).map(Number));
                                                                 const weekData = data.weeks[lastWeek];
                                                                 return weekData ? (
-                                                                    <>
-                                                                        <div className="points">
-                                                                            {weekData.points.toFixed(2)}
-                                                                        </div>
-                                                                        <div className="mnps">
-                                                                            {weekData.mnps.toFixed(2)}
-                                                                        </div>
-                                                                    </>
+                                                                    <div className="points">
+                                                                        {weekData.points.toFixed(2)}
+                                                                    </div>
                                                                 ) : '-';
                                                             })()}
                                                         </td>
@@ -1082,33 +1139,22 @@ function FantasyDashboard() {
                                                                 const weekData = Object.values(data.weeks);
                                                                 const bestWeek = weekData.reduce((best, current) => {
                                                                     return current.points > best.points ? current : best;
-                                                                }, { points: 0, mnps: 0 });
+                                                                }, { points: 0 });
                                                                 return (
-                                                                    <>
-                                                                        <div className="points">
-                                                                            {bestWeek.points.toFixed(2)}
-                                                                        </div>
-                                                                        <div className="mnps">
-                                                                            {bestWeek.mnps.toFixed(2)}
-                                                                        </div>
-                                                                    </>
+                                                                    <div className="points">
+                                                                        {bestWeek.points.toFixed(2)}
+                                                                    </div>
                                                                 );
                                                             })()}
                                                         </td>
                                                         <td className="season-average">
                                                             {(() => {
                                                                 const totalGames = Object.keys(data.weeks).length;
-                                                                const avgPoints = totalGames > 0 ? data.totalPoints / totalGames : 0;
-                                                                const avgMNPS = totalGames > 0 ? data.totalMNPS / totalGames : 0;
+                                                                const avgPoints = totalGames > 0 ? (data.regSeasonAvg || 0) : 0;
                                                                 return (
-                                                                    <>
-                                                                        <div className="points">
-                                                                            {avgPoints.toFixed(2)}
-                                                                        </div>
-                                                                        <div className="mnps">
-                                                                            {avgMNPS.toFixed(2)}
-                                                                        </div>
-                                                                    </>
+                                                                    <div className="points">
+                                                                        {avgPoints.toFixed(2)}
+                                                                    </div>
                                                                 );
                                                             })()}
                                                         </td>
@@ -1124,23 +1170,15 @@ function FantasyDashboard() {
                                                             title={isWeekLive(week) ? 'Week ' + week + ' is live: scores and highlight are provisional' : undefined}
                                                         >
                                                             {data.weeks[week] ? (
-                                                                <>
-                                                                    <div className="points">
-                                                                        {data.weeks[week].points.toFixed(2)}
-                                                                    </div>
-                                                                    <div className="mnps">
-                                                                        {data.weeks[week].mnps.toFixed(2)}
-                                                                    </div>
-                                                                </>
+                                                                <div className="points">
+                                                                    {data.weeks[week].points.toFixed(2)}
+                                                                </div>
                                                             ) : '-'}
                                                         </td>
                                                     ))
                                                 )}
-                                                <td className="total-points">
+                                                <td className="total-points playoff-total">
                                                     {data.totalPoints.toFixed(2)}
-                                                </td>
-                                                <td className="total-mnps">
-                                                    {data.totalMNPS.toFixed(2)}
                                                 </td>
                                             </tr>
                                         ))}
